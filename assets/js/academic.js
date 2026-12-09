@@ -36,17 +36,33 @@
     const empty = document.getElementById("search-empty");
     const rows = [...document.querySelectorAll("[data-archive-row]")].map((element) => ({
       element,
-      title: element.dataset.title.toLocaleLowerCase(),
-      tags: JSON.parse(element.dataset.tags || "[]")
+      title: element.dataset.title,
+      tags: JSON.parse(element.dataset.tags || "[]"),
+      body: element.querySelector("template").content.textContent,
+      excerpt: element.querySelector(".search-excerpt")
     }));
     function filter() {
-      const query = search.value.trim().toLocaleLowerCase();
+      const query = search.value.trim().replace(/\s+/g, " ");
+      const pattern = query && new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
       let count = 0;
       rows.forEach((row) => {
-        const text = `${row.title} ${row.tags.join(" ").toLocaleLowerCase()}`;
-        const visible = text.includes(query) && (!tag.value || row.tags.includes(tag.value));
+        const match = pattern && pattern.exec(row.body);
+        const visible = (!tag.value || row.tags.includes(tag.value)) &&
+          (!pattern || match || pattern.test(row.title) || row.tags.some((name) => pattern.test(name)));
         row.element.hidden = !visible;
         if (visible) count += 1;
+        row.excerpt.hidden = !(visible && match);
+        if (!row.excerpt.hidden) {
+          const start = Math.max(0, match.index - 28);
+          const end = match.index + match[0].length;
+          const mark = document.createElement("mark");
+          mark.textContent = match[0];
+          row.excerpt.replaceChildren(
+            (start ? "…" : "") + row.body.slice(start, match.index),
+            mark,
+            row.body.slice(end, end + 48) + (end + 48 < row.body.length ? "…" : "")
+          );
+        }
       });
       document.querySelectorAll("[data-archive-year]").forEach((year) => {
         year.hidden = !year.querySelector("[data-archive-row]:not([hidden])");

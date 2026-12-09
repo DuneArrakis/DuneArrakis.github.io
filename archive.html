@@ -8,7 +8,7 @@ section: writing
 ---
 <div class="archive-toolbar"><p>共 <strong>{{ site.posts.size }}</strong> 篇文字</p><a href="{{ '/tags/' | relative_url }}">按标签浏览 {% include icon.html name='arrow' %}</a></div>
 <div class="archive-filters" data-archive-filters hidden>
-  <div class="search-field">{% include icon.html name='search' %}<label class="sr-only" for="archive-search">搜索标题或标签</label><input id="archive-search" type="search" placeholder="搜索标题或标签…" autocomplete="off"></div>
+  <div class="search-field">{% include icon.html name='search' %}<label class="sr-only" for="archive-search">搜索标题、标签或正文</label><input id="archive-search" type="search" placeholder="搜索标题、标签或正文…" autocomplete="off"></div>
   <label class="sr-only" for="archive-tag">按标签筛选</label>
   <select id="archive-tag"><option value="">全部标签</option>{% assign sorted_tags = site.tags | sort %}{% for tag in sorted_tags %}<option value="{{ tag[0] | escape }}">{{ tag[0] | escape }} ({{ tag[1].size }})</option>{% endfor %}</select>
 </div>
@@ -18,7 +18,11 @@ section: writing
   {% for year in years %}
   <section class="archive-year" data-archive-year aria-labelledby="year-{{ year.name }}"><h2 id="year-{{ year.name }}">{{ year.name }}<span>{{ year.items.size }} 篇</span></h2><ul>
     {% for post in year.items %}
-    <li class="archive-row" data-archive-row data-title="{{ post.title | escape }}" data-tags="{{ post.tags | jsonify | escape }}"><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%m.%d' }}</time><a href="{{ post.url | relative_url }}">{{ post.title | escape }}</a><span class="row-tag">{{ post.tags | first | escape }}</span></li>
+    <li class="archive-row" data-archive-row data-title="{{ post.title | escape }}" data-tags="{{ post.tags | jsonify | escape }}">
+      <time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%m.%d' }}</time><a href="{{ post.url | relative_url }}">{{ post.title | escape }}</a><span class="row-tag">{{ post.tags | first | escape }}</span>
+      <template>{{ post.content | strip_html | normalize_whitespace | escape_once }}</template>
+      <p class="search-excerpt" hidden></p>
+    </li>
     {% endfor %}
   </ul></section>
   {% endfor %}

@@ -56,3 +56,4 @@ exclude:
   - .cache
   - 双击自动提交.bat
   - 双击自动拉取.bat
+  - 双击写日记.bat

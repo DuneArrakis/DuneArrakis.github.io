@@ -10,6 +10,13 @@ layout: default
   </header>
   <details class="post-toc" data-toc hidden><summary>文章目录</summary><nav aria-label="文章目录"></nav></details>
   <div class="prose" data-post-content>{{ content }}</div>
+  {% if page.tags contains '日记' %}
+  <aside class="diary-history" data-diary-date="{{ page.date | date: '%Y-%m-%d' }}" aria-labelledby="diary-history-title" hidden>
+    <h2 id="diary-history-title">旧历上的今天</h2>
+    <ul></ul>
+  </aside>
+  <script defer src="{{ '/assets/js/diary-history.js' | relative_url }}"></script>
+  {% endif %}
   <footer class="post-footer"><p>除特别声明或转载文章外，本文采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh" rel="license">CC BY 4.0</a> 协议。</p><nav class="post-pagination" aria-label="相邻文章">{% if page.previous %}<a href="{{ page.previous.url | relative_url }}"><span>← 上一篇</span>{{ page.previous.title | escape }}</a>{% endif %}{% if page.next %}<a class="next-post" href="{{ page.next.url | relative_url }}"><span>下一篇 →</span>{{ page.next.title | escape }}</a>{% endif %}</nav></footer>
 </article>
 {% if content contains '$' or content contains '\(' or content contains '\[' or content contains 'math/tex' %}

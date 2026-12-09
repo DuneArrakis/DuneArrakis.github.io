@@ -167,6 +167,8 @@ main { min-width: 0; overflow-wrap: anywhere; }
 .archive-row time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .archive-row > a { color: var(--ink); font-size: 14px; }
 .row-tag { font-size: 11px; color: var(--muted); }
+.search-excerpt { grid-column: 2 / -1; margin: -6px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.search-excerpt mark { color: var(--ink); background: #f9e7ae; }
 .search-empty { padding: 50px 0; text-align: center; color: var(--muted); font-size: 14px; }
 .search-empty h2 { font-size: 18px; }
 .search-empty button { border: 1px solid #bbcbd7; color: var(--blue); border-radius: 3px; background: transparent; padding: 8px 18px; }
@@ -220,6 +222,13 @@ main { min-width: 0; overflow-wrap: anywhere; }
 .highlight .nf, .highlight .nc, .highlight .na { color: #2c6395; }
 .highlight .m, .highlight .mi, .highlight .mf, .highlight .nb { color: #a15c32; }
 .post-footer { margin-top: 48px; padding-top: 22px; border-top: 1px solid var(--line); }
+.diary-history { margin-top: 36px; padding-left: 16px; border-left: 2px solid var(--line); }
+.diary-history h2 { margin: 0 0 6px; font: 500 17px/1.6 var(--serif); }
+.diary-history ul { margin: 0; padding: 0; list-style: none; }
+.diary-history li { margin-top: 8px; font-size: 14px; }
+.diary-history time, .diary-history p { color: var(--muted); font-size: 13px; }
+.diary-history time { margin-right: 8px; }
+.diary-history p { margin: 3px 0 0; }
 .post-footer > p { color: var(--muted); font-size: 11px; }
 .post-pagination { display: flex; justify-content: space-between; gap: 25px; margin-top: 30px; }
 .post-pagination a { display: flex; flex-direction: column; max-width: 48%; font-size: 13px; }
