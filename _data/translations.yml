@@ -35,6 +35,7 @@ zh-CN:
   writing: "文字与记录"
   writing_description: "研究之外，记录学习、生活与偶尔的灵感。"
   all_posts: "查看全部 %count% 篇文章"
+  play_dune_glide: "玩一局沙丘滑翔"
 en:
   home_url: "/en/"
   skip: "Skip to content"
@@ -72,3 +73,4 @@ en:
   writing: "Notes & writing"
   writing_description: "Notes on learning, life, and occasional inspiration beyond research. Posts are written in Chinese."
   all_posts: "View all %count% posts (Chinese)"
+  play_dune_glide: "Play Dune Glide"

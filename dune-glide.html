@@ -1,0 +1,44 @@
+---
+layout: default
+title: 沙丘滑翔
+description: 趁日落前，借着沙丘的坡度滑得更远。用空格或触屏游玩的一键小游戏。
+permalink: /games/dune-glide/
+dune_game: true
+---
+<div class="dune-game" data-dune-game data-phase="ready">
+  <a class="dune-back" href="{{ '/archive/' | relative_url }}">← 文章归档</a>
+  <header class="dune-heading">
+    <div>
+      <h1>沙丘滑翔</h1>
+      <p>趁日落前，借一道沙坡飞得远一点。</p>
+    </div>
+    <div class="dune-record">
+      <span>本机最远</span>
+      <strong><span data-dune-best>—</span> <small>m</small></strong>
+    </div>
+  </header>
+
+  <section class="dune-board" aria-label="沙丘滑翔游戏">
+    <div class="dune-stage">
+      <canvas data-dune-canvas tabindex="0" aria-label="沙丘滑翔操作区" aria-describedby="dune-controls">请使用支持 Canvas 的浏览器游玩。</canvas>
+      <dl class="dune-hud">
+        <div><dt>距离</dt><dd><span data-dune-distance>0</span> <small>m</small></dd></div>
+        <div><dt>日落倒计时</dt><dd><span data-dune-time>45</span> <small>s</small></dd></div>
+      </dl>
+      <div class="dune-curtain" data-dune-curtain hidden>
+        <div class="dune-result">
+          <h2 data-dune-result-title></h2>
+          <p data-dune-result-note></p>
+        </div>
+      </div>
+    </div>
+    <div class="dune-desk">
+      <p class="dune-feedback"><span aria-hidden="true"></span><span data-dune-feedback>下坡按住画面或空格，上坡松手。</span></p>
+      <button type="button" class="dune-action" data-dune-action disabled>开始滑翔</button>
+    </div>
+  </section>
+  <p class="dune-controls" id="dune-controls">按住画面或 <kbd>空格</kbd> 贴坡加速，松手起飞。落在下坡可以保住速度。<span>按 <kbd>P</kbd> 暂停。</span></p>
+  <p class="sr-only" role="status" aria-live="polite" data-dune-announcement></p>
+  <noscript><p>请开启 JavaScript 以开始滑翔。</p></noscript>
+</div>
+<script type="module" src="{{ '/assets/js/dune-glide.js' | relative_url }}"></script>
