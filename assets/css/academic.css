@@ -151,6 +151,7 @@ main { min-width: 0; overflow-wrap: anywhere; }
 .archive-toolbar p { margin: 0; }
 .archive-toolbar strong { color: var(--ink); font-weight: 500; }
 .archive-toolbar .icon { width: 14px; height: 14px; }
+.archive-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; }
 .archive-filters { display: flex; gap: 12px; margin-bottom: 30px; }
 .search-field { position: relative; flex: 1; min-width: 0; }
 .search-field .icon { position: absolute; top: 14px; left: 14px; color: var(--muted); width: 17px; height: 17px; }
@@ -183,6 +184,8 @@ main { min-width: 0; overflow-wrap: anywhere; }
 .post-header h1 { font-size: 32px; overflow-wrap: anywhere; }
 .post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-bottom: 28px; margin-bottom: 30px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .post-meta a { background: var(--wash); padding: 1px 8px; }
+.post-meta .post-ticket-link { padding-inline: 0; background: transparent; }
+.post-ticket-link .icon { width: 14px; height: 14px; }
 .post-toc { border: 1px solid var(--line); border-radius: 3px; padding: 12px 18px; margin-bottom: 28px; font-size: 13px; }
 .post-toc summary { color: var(--muted); }
 .post-toc nav { padding: 10px 0; display: grid; }

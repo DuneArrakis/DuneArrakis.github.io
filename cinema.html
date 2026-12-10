@@ -1,0 +1,88 @@
+---
+layout: default
+title: 日记里的电影票根
+permalink: /cinema/
+section: writing
+cinema: true
+---
+{% assign films = '' | split: ',' %}
+{% for post in site.posts %}
+  {% if post.ticket or post.title contains '电影《' and post.title contains '》观后感' %}
+    {% assign films = films | push: post %}
+  {% endif %}
+{% endfor %}
+<div class="cinema-collection">
+  <header class="cinema-heading">
+    <a class="cinema-back" href="{{ '/archive/' | relative_url }}">← 文章归档</a>
+    <div class="cinema-masthead"><h1>电影票根</h1><span>共 {{ films.size }} 张</span></div>
+  </header>
+  <div class="ticket-collection">
+    {% for review in films %}
+    {% assign ticket = review.ticket %}
+    {% assign film_name = review.title | remove_first: '电影《' | remove_first: '》观后感' %}
+    {% assign film_name = ticket.title | default: film_name %}
+    {% assign ticket_key = ticket.theme | default: review.slug %}
+    {% assign first_line = review.excerpt | strip_html | normalize_whitespace | strip | truncate: 48, '…' %}
+    {% assign memories = '' | split: ',' %}
+    {% if ticket.related %}
+      {% for post_id in ticket.related %}
+        {% assign entry = site.posts | where: 'id', post_id | first %}
+        {% if entry %}{% assign memories = memories | push: entry %}{% endif %}
+      {% endfor %}
+    {% else %}
+      {% assign review_time = review.date | date: '%s' | plus: 0 %}
+      {% assign earlier = nil %}
+      {% assign later = nil %}
+      {% for entry in site.tags['日记'] %}
+        {% assign gap = entry.date | date: '%s' | minus: review_time %}
+        {% if gap > 0 and gap <= 604800 %}{% assign later = entry %}{% endif %}
+        {% if earlier == nil and gap <= 0 and gap >= -604800 %}{% assign earlier = entry %}{% endif %}
+      {% endfor %}
+      {% if earlier %}{% assign memories = memories | push: earlier %}{% endif %}
+      {% if later %}{% assign memories = memories | push: later %}{% endif %}
+    {% endif %}
+    <article class="film-ticket film-ticket--{{ ticket.theme | default: 'paper' | escape }}" id="ticket-{{ ticket_key | escape }}" aria-label="{{ film_name | escape }}的票根">
+      <div class="ticket-front">
+        <div class="ticket-illustration">
+          {% if ticket.theme %}<img src="{{ '/assets/cinema/' | append: ticket.theme | append: '.webp' | relative_url }}" alt="" width="640" height="800">{% endif %}
+        </div>
+        <div class="ticket-copy">
+          <p class="ticket-date">影评日期 <time datetime="{{ review.date | date: '%Y-%m-%d' }}">{{ review.date | date: '%Y.%m.%d' }}</time></p>
+          <h2>{{ film_name | escape }}</h2>
+          <blockquote>{{ ticket.quote | default: first_line | escape_once }}</blockquote>
+          <a class="ticket-link" href="{{ review.url | relative_url }}">读影评 <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <details class="ticket-turn">
+        <summary>
+          <span class="ticket-turn-mark" aria-hidden="true">⤾</span>
+          <span class="turn-to-back">翻到背面</span><span class="turn-to-front">回到正面</span>
+          <span class="sr-only">（{{ film_name | escape }}）</span>
+        </summary>
+        <div class="ticket-reverse">
+          <header class="reverse-heading"><h2>{{ film_name | escape }}</h2><p>那几天的文字</p></header>
+          <ul class="ticket-memories">
+            {% for memory in memories %}
+              <li><a href="{{ memory.url | relative_url }}">
+                <time datetime="{{ memory.date | date: '%Y-%m-%d' }}">{{ memory.date | date: '%m.%d' }}</time>
+                <span>{{ memory.title | escape }}</span><span aria-hidden="true">↗</span>
+                {% assign note = memory.excerpt | strip_html | normalize_whitespace | strip %}
+                {% assign paragraphs = memory.content | split: '</p>' %}
+                {% for paragraph in paragraphs %}
+                  {% if paragraph contains film_name %}
+                    {% assign note = paragraph | strip_html | normalize_whitespace | strip %}
+                    {% break %}
+                  {% endif %}
+                {% endfor %}
+                {% if note != '' %}<small>{{ note | truncate: 36, '…' | escape_once }}</small>{% endif %}
+              </a></li>
+            {% else %}
+              <li>这几天没有日记。</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+</div>

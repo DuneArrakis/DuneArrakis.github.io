@@ -6,7 +6,13 @@ layout: default
     <a class="back-link" href="{{ '/archive/' | relative_url }}">← 全部文章</a>
     <p class="eyebrow">NOTES & WRITING</p>
     <h1>{{ page.title | escape }}</h1>
-    <div class="post-meta"><time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: '%Y 年 %m 月 %d 日' }}</time>{% for tag in page.tags %}<a href="{{ '/tags/' | relative_url }}#tag-{{ tag | url_encode | replace: '+', '%20' }}">{{ tag | escape }}</a>{% endfor %}</div>
+    <div class="post-meta">
+      <time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: '%Y 年 %m 月 %d 日' }}</time>
+      {% for tag in page.tags %}<a href="{{ '/tags/' | relative_url }}#tag-{{ tag | url_encode | replace: '+', '%20' }}">{{ tag | escape }}</a>{% endfor %}
+      {% if page.ticket or page.title contains '电影《' and page.title contains '》观后感' %}
+      <a class="post-ticket-link" href="{{ '/cinema/' | relative_url }}#ticket-{{ page.ticket.theme | default: page.slug | escape }}">看这张电影票根 {% include icon.html name='arrow' %}</a>
+      {% endif %}
+    </div>
   </header>
   <details class="post-toc" data-toc hidden><summary>文章目录</summary><nav aria-label="文章目录"></nav></details>
   <div class="prose" data-post-content>{{ content }}</div>
