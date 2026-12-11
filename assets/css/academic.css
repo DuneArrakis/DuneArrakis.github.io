@@ -133,7 +133,6 @@ main { min-width: 0; overflow-wrap: anywhere; }
 .experience-list p { margin-bottom: 8px; font-size: 14px; }
 .news-list p { margin-bottom: 0; font-size: 14px; }
 .writing-section { padding-bottom: 0; }
-.writing-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 22px; }
 .recent-posts { list-style: none; padding: 0; margin: 22px 0 10px; }
 .recent-posts li { display: flex; gap: 26px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .recent-posts time { flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

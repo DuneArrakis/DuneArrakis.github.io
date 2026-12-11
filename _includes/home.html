@@ -53,8 +53,5 @@
   <div class="section-heading"><h2 id="writing-title">{{ t.writing }}</h2><span>NOTES & WRITING</span></div>
   <p class="section-description">{{ t.writing_description }}</p>
   <ul class="recent-posts">{% for post in site.posts limit: 3 %}<li><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y.%m.%d' }}</time><a lang="zh-CN" href="{{ post.url | relative_url }}">{{ post.title | escape }}{% include icon.html name='arrow' %}</a></li>{% endfor %}</ul>
-  <div class="writing-links">
-    <a class="text-link archive-link" href="{{ '/archive/' | relative_url }}">{{ t.all_posts | replace: '%count%', site.posts.size }} {% include icon.html name='arrow' %}</a>
-    <a class="muted-link archive-link" href="{{ '/games/dune-glide/' | relative_url }}">{{ t.play_dune_glide }} {% include icon.html name='arrow' %}</a>
-  </div>
+  <a class="text-link archive-link" href="{{ '/archive/' | relative_url }}">{{ t.all_posts | replace: '%count%', site.posts.size }} {% include icon.html name='arrow' %}</a>
 </section>
