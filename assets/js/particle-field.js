@@ -1,9 +1,13 @@
 (() => {
   "use strict";
 
-  const maxParticles = 390;
+  const maxParticles = 1320;
 
   function canvasBrush(ctx) {
+    // Batch by opacity so each current needs only a few paths.
+    const bins = Array.from({ length: 6 }, () => new Float32Array(maxParticles * 4));
+    const offsets = new Uint16Array(bins.length);
+    let opacity;
     return {
       kind: "2d",
       resize(canvas, width, height) {
@@ -15,20 +19,62 @@
         ctx.fillStyle = paper;
         ctx.fillRect(0, 0, width, height);
       },
-      layer(layer) {
-        ctx.globalAlpha = layer.alpha;
+      layer(layer, width) {
+        if (layer.gradientWidth !== width) {
+          layer.gradient = ctx.createLinearGradient(0, 0, width, 0);
+          layer.inks.forEach((ink, i) => layer.gradient.addColorStop(i / (layer.inks.length - 1), ink));
+          layer.gradientWidth = width;
+        }
+        ctx.strokeStyle = layer.gradient;
+        opacity = layer.alpha;
         ctx.lineWidth = layer.weight;
       },
-      begin(color) {
-        ctx.strokeStyle = color.css;
-        ctx.beginPath();
+      mark(x, y, dx, dy, visibility) {
+        if (visibility < 0.04) return;
+        const i = Math.min(bins.length - 1, Math.floor(visibility * bins.length));
+        const coords = bins[i];
+        let offset = offsets[i];
+        coords[offset++] = x - dx;
+        coords[offset++] = y - dy;
+        coords[offset++] = x + dx;
+        coords[offset++] = y + dy;
+        offsets[i] = offset;
       },
-      mark(x, y, dx, dy) {
-        ctx.moveTo(x - dx, y - dy);
-        ctx.lineTo(x + dx, y + dy);
-      },
-      stroke() { ctx.stroke(); }
+      stroke() {
+        for (let i = 0; i < bins.length; i++) {
+          const end = offsets[i];
+          if (!end) continue;
+          const coords = bins[i];
+          ctx.globalAlpha = opacity * (i + 0.5) / bins.length;
+          ctx.beginPath();
+          for (let j = 0; j < end; j += 4) {
+            ctx.moveTo(coords[j], coords[j + 1]);
+            ctx.lineTo(coords[j + 2], coords[j + 3]);
+          }
+          ctx.stroke();
+          offsets[i] = 0;
+        }
+      }
     };
+  }
+
+  // Pack the gradient once per current, leaving the last byte for opacity.
+  function colorRamp(inks) {
+    const colors = inks.map(css => parseInt(css.slice(1), 16));
+    const ramp = new Uint32Array(256);
+    const bytes = new Uint8ClampedArray(ramp.buffer);
+    for (let i = 0; i < ramp.length; i++) {
+      const t = i * (colors.length - 1) / (ramp.length - 1);
+      const stop = Math.min(Math.floor(t), colors.length - 2);
+      const mix = t - stop;
+      for (let c = 0; c < 3; c++) {
+        const shift = 16 - 8 * c;
+        const a = (colors[stop] >> shift) & 255;
+        const b = (colors[stop + 1] >> shift) & 255;
+        bytes[4 * i + c] = a + mix * (b - a);
+      }
+    }
+    return ramp;
   }
 
   // One point sprite per brush mark. Only the bounding squares of the
@@ -93,9 +139,7 @@
     attribute("ink", 4, gl.UNSIGNED_BYTE, 20);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    let paperColor, radius, offset = 0;
-    const rgba = new Uint8Array(4);
-    const packedColor = new Uint32Array(rgba.buffer);
+    let paperColor, radius, opacity, ramp, colorScale, offset = 0;
     const packedVertices = new Uint32Array(vertices.buffer);
     return {
       kind: "webgl",
@@ -119,22 +163,22 @@
         offset = 0;
         gl.clear(gl.COLOR_BUFFER_BIT);
       },
-      layer(layer) {
-        rgba[3] = Math.round(layer.alpha * 255);
+      layer(layer, width) {
+        if (!layer.ramp) layer.ramp = colorRamp(layer.inks);
+        ramp = layer.ramp;
+        colorScale = (ramp.length - 1) / width;
+        opacity = layer.alpha * 255;
         radius = layer.weight / 2;
       },
-      begin({ rgb }) {
-        rgba[0] = rgb >> 16;
-        rgba[1] = rgb >> 8;
-        rgba[2] = rgb;
-      },
-      mark(x, y, dx, dy) {
+      mark(x, y, dx, dy, visibility, tint) {
+        const tone = Math.max(0, Math.min(255, Math.round(x * colorScale + tint)));
         vertices[offset++] = x;
         vertices[offset++] = y;
         vertices[offset++] = dx;
         vertices[offset++] = dy;
         vertices[offset++] = radius;
-        packedVertices[offset++] = packedColor[0];
+        packedVertices[offset++] = ramp[tone];
+        bytes[offset * 4 - 1] = Math.round(opacity * visibility);
       },
       finish() {
         if (!offset) return;
@@ -150,8 +194,7 @@
       powerPreference: "low-power", failIfMajorPerformanceCaveat: true
     });
     if (gl) {
-      // The longest near-field mark, including antialiasing, fits in 24 pixels.
-      if (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] < 24) return null;
+      if (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] < 32) return null;
       const brush = gpuBrush(gl);
       canvas.addEventListener("webglcontextlost", onContextLost, { once: true });
       return brush;
@@ -161,24 +204,42 @@
   }
 
   function createField(canvas, brush, timeOffset = 0) {
-    const colors = ["#2864df", "#009e91", "#00a9eb", "#f5a800", "#ff6053"].map(css => ({
-      css, rgb: parseInt(css.slice(1), 16)
-    }));
+    // Paint back to front. Each current has its own palette, wavelength,
+    // signed speed and response to the pointer, even at reduced density.
     const layers = [
-      { depth: 0.14, speed: 13, length: 1.25, weight: 0.92, alpha: 0.36 },
-      { depth: 0.48, speed: 29, length: 2.55, weight: 1.32, alpha: 0.65 },
-      { depth: 1, speed: 56, length: 4.35, weight: 1.85, alpha: 0.81 }
+      { depth: 0.05, speed: 7, length: 3.1, weight: 1.05, alpha: 0.48,
+        base: 0.215, phase: 0.164, cycles: 0.94, bend: 0.60, inks: ["#1cb7b4", "#529ee9", "#7c7ceb", "#c069d5"] },
+      { depth: 0.09, speed: -9, length: 3.5, weight: 1.10, alpha: 0.49,
+        base: 0.84, phase: 0.70, cycles: 0.82, bend: 0.63, inks: ["#8179da", "#db6cac", "#f09566", "#ea6989"] },
+      { depth: 0.13, speed: -11, length: 3.6, weight: 1.18, alpha: 0.68,
+        base: 0.26, phase: 0.67, cycles: 0.86, bend: 0.70, inks: ["#7355e6", "#b554e0", "#6963ed", "#368deb"] },
+      { depth: 0.22, speed: 15, length: 4.1, weight: 1.28, alpha: 0.69,
+        base: 0.80, phase: 0.227, cycles: 0.90, bend: 0.78, inks: ["#e053ab", "#9950da", "#e74c96", "#fd8960"] },
+      { depth: 0.27, speed: 17, length: 4.2, weight: 1.16, alpha: 0.53,
+        base: 0.39, phase: 0.727, cycles: 0.72, bend: 0.90, inks: ["#268ee8", "#18b3b1", "#92b843", "#2ab497"] },
+      { depth: 0.32, speed: -19, length: 4.4, weight: 1.24, alpha: 0.56,
+        base: 0.716, phase: 0.568, cycles: 0.685, bend: 0.97, inks: ["#ec8952", "#eab220", "#ff8b33", "#e35380"] },
+      { depth: 0.46, speed: -24, length: 5.0, weight: 1.45, alpha: 0.76,
+        base: 0.52, phase: 0.839, cycles: 0.91, bend: 0.94, inks: ["#00acbb", "#00a980", "#84bd31", "#00a990"] },
+      { depth: 0.60, speed: 28, length: 5.6, weight: 1.38, alpha: 0.62,
+        base: 0.476, phase: 0.045, cycles: 0.97, bend: 0.89, inks: ["#6356d6", "#158dda", "#04b7b1", "#1b83d8"] },
+      { depth: 0.68, speed: -31, length: 5.9, weight: 1.42, alpha: 0.61,
+        base: 0.57, phase: 0.414, cycles: 0.80, bend: 1.02, inks: ["#cc5da5", "#8866e0", "#497ee9", "#00a9c5"] },
+      { depth: 0.79, speed: 35, length: 6.5, weight: 1.70, alpha: 0.85,
+        base: 0.318, phase: 0.335, cycles: 0.755, bend: 1.08, inks: ["#2465ef", "#00b5d7", "#147eee", "#7750da"] },
+      { depth: 1, speed: -45, length: 7.45, weight: 2.00, alpha: 0.90,
+        base: 0.631, phase: 0.97, cycles: 0.677, bend: 1.08, inks: ["#f64976", "#fa7926", "#e9a108", "#f45251"] }
     ];
     let width = 0, height = 0, ratio = 0, previous = 0, frame = 0, time = 0;
-    let pointer = null, lastTip = null, bend = null, cameraX = 0, cameraY = 0;
+    let pointer = null, lastTip = null, bend = null, pointerDistance = 0;
     let visible = false, reduced = false, dpr = 1;
-    let selecting = false, textLeft = 0, textRight = 0;
-    // Keep all three depths at each detail level. The pixel cap controls the
-    // cost of painting the full viewport; density controls simulation and paths.
+    let selecting = false, columns = [], dim = 0;
+    // The pixel cap controls the cost of painting the full viewport; density
+    // controls simulation and paths.
     const detail = [
-      { pixels: 230400, dpr: 0.75, density: 0.28 },
-      { pixels: 360000, dpr: 0.85, density: 0.40 },
-      { pixels: 650000, dpr: 1, density: 0.65 },
+      { pixels: 230400, dpr: 0.75, density: 0.22 },
+      { pixels: 360000, dpr: 0.85, density: 0.34 },
+      { pixels: 650000, dpr: 1, density: 0.54 },
       { pixels: 1500000, dpr: 1.5, density: 1 }
     ];
     const modestDevice = navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4;
@@ -191,60 +252,91 @@
     let frameBudget = 1000 / 60;
     const margin = 64;
 
-    // Sample a looping, twisting ribbon once. Neighbouring particles follow its
-    // centre and spread, and use the same tangent to orient their brush marks.
-    const samples = 256;
-    const profile = Array.from({ length: samples + 1 }, (_, i) => {
-      const a = i * Math.PI * 2 / samples;
-      return {
-        center: 0.13 * Math.sin(a) + 0.035 * Math.sin(2 * a + 0.8),
-        spread: 0.075 + 0.12 * Math.cos(a - 0.4),
-        centerSlope: 0.13 * Math.cos(a) + 0.07 * Math.cos(2 * a + 0.8),
-        spreadSlope: -0.12 * Math.sin(a - 0.4)
-      };
-    });
+    // Reuse one interpolated sine table for both waves and their tangents.
+    const turn = 2 * Math.PI;
+    const samples = 1024;
+    const sine = Float64Array.from({ length: samples + 1 }, (_, i) => Math.sin(turn * i / samples));
+    function wave(sample) {
+      const whole = Math.floor(sample), i = whole & (samples - 1);
+      return sine[i] + (sine[i + 1] - sine[i]) * (sample - whole);
+    }
+    let travel = 0, activeCount = 0, fullCount = 0;
+    let cover = new Float32Array(0);
 
-    function populate(count) {
+    function populate() {
       let seed = 92749;
       function random() {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         return seed / 4294967296;
       }
-      for (const layer of layers) layer.groups = colors.map(() => []);
-      for (let i = 0; i < count; i++) {
-        const z = random();
-        const layer = layers[z < 0.38 ? 0 : z < 0.83 ? 1 : 2];
-        const ink = random();
-        const color = ink < 0.35 ? 0 : ink < 0.66 ? 1 : ink < 0.86 ? 2 : ink < 0.95 ? 3 : 4;
-        const direction = random() < 0.5 ? 1 : -1;
-        const diffuse = random() < 0.32;
-        layer.groups[color].push({
-          x: random() * (width + 2 * margin) - margin,
-          base: diffuse ? random() : (direction > 0 ? 0.29 : 0.72) + (random() - 0.5) * 0.07,
-          strand: (random() + random() - 1) * (diffuse ? 1.9 : 1),
-          phase: (direction > 0 ? 0 : 0.48) + 0.15 * layer.depth,
-          direction, speed: direction * layer.speed * (0.80 + random() * 0.42),
-          length: layer.length * (0.65 + random() * 0.70),
-          quiet: random() < 0.65, offsetX: 0, offsetY: 0, vx: 0, vy: 0, awake: false,
-          cell: -1, cellY: 0, cellRise: 0, slope: 0, lastSpeed: NaN, tangentX: 0, tangentY: 0
+      for (const layer of layers) {
+        layer.particles = [];
+        // Vary the timing once, never add random displacement during a frame.
+        layer.tempo = Math.sign(layer.speed) * (0.50 + 0.55 * layer.depth) * (0.88 + Math.random() * 0.24);
+        layer.timeOffset = (Math.random() - 0.5) * 12;
+      }
+      for (let i = 0; i < maxParticles; i++) {
+        // Interleave depths so every prefix keeps every current. Spread
+        // the first few grains evenly on narrow screens and slower devices.
+        const layer = layers[i % layers.length];
+        const start = Math.floor(i / layers.length) * 0.618034 + layer.phase + random() * 0.032;
+        const core = random() < 0.61;
+        const dust = !core && random() < 0.58;
+        layer.particles.push({
+          rank: i, start: start % 1,
+          tint: (random() - 0.5) * (core ? 44 : 84),
+          base: layer.base + (random() - 0.5) * (dust ? 0.14 : 0.012),
+          strand: (random() - 0.5) * (core ? 0.24 : 2.7),
+          speed: layer.speed * (1 + (random() - 0.5) * (core ? 0.13 : 0.68)),
+          // At 1.5x the longest stroke, including its caps, fits a 32px sprite.
+          length: dust ? 0.25 : layer.length * (0.62 + random() * 0.56),
+          opacity: (core ? 0.73 : 0.46) + random() * 0.27,
+          offsetX: 0, offsetY: 0, vx: 0, vy: 0, awake: false
         });
+      }
+    }
+    populate();
+
+    // The column boundaries only change on layout changes. Precompute a soft
+    // transition instead of testing the DOM or snapping strokes off at an edge.
+    function shadeColumns() {
+      const feather = Math.min(105, width * 0.15);
+      cover = new Float32Array(Math.ceil(width) + 1);
+      for (const [left, right] of columns) {
+        for (let x = 0; x < cover.length; x++) {
+          const edge = Math.min(x - left, right - x);
+          const t = Math.min(1, Math.max(0, 0.56 + edge / feather));
+          cover[x] = Math.max(cover[x], t * t * (3 - 2 * t));
+        }
       }
     }
 
     function resetPointer() { pointer = lastTip = bend = null; }
 
     function track(next) {
+      const edge = Math.min(next.x, next.y, width - next.x, height - next.y);
+      if (edge < 0) return resetPointer();
+      // Scrolling can deliver a pointer event without any actual pointer travel.
+      if (pointer && pointer.x === next.x && pointer.y === next.y) return;
+      // The first sample is an anchor, never a motion from outside the page.
       if (!pointer || next.t - pointer.t > 240) {
+        pointerDistance = 0;
         lastTip = next;
         bend = null;
-      } else if (!bend && pointer !== lastTip) {
-        bend = pointer;
+      } else {
+        pointerDistance += Math.hypot(next.x - pointer.x, next.y - pointer.y);
+        if (!bend && pointer !== lastTip) bend = pointer;
       }
+      // Fade in both the sweep and pull after real movement inside the page.
+      const t = Math.max(0, Math.min(1, (edge - 22) / 72, (pointerDistance - 4) / 72));
+      next.influence = t * t * (3 - 2 * t);
       pointer = next;
     }
 
     function segment(start, end) {
       if (!start || !end || start === end) return null;
+      const influence = Math.min(start.influence, end.influence);
+      if (!influence) return null;
       const dx = end.x - start.x, dy = end.y - start.y;
       const distance2 = dx * dx + dy * dy;
       if (distance2 < 0.25) return null;
@@ -256,7 +348,7 @@
       return { x: start.x, y: start.y, dx, dy, inverseLength2: 1 / distance2,
         left: Math.min(start.x, end.x) - extent, right: Math.max(start.x, end.x) + extent,
         top: Math.min(start.y, end.y) - extent, bottom: Math.max(start.y, end.y) + extent,
-        inverseExtent: 1 / extent, impulse: Math.min(distance, 1.5 * radius),
+        inverseExtent: 1 / extent, impulse: influence * Math.min(distance, 1.5 * radius),
         carryX: dx / distance * (0.35 + 1.75 * fast), carryY: dy / distance * (0.35 + 1.75 * fast) };
     }
 
@@ -279,92 +371,80 @@
       lastTip = pointer;
       bend = null;
       const ease = 1 - Math.exp(-4 * dt);
-      cameraX += ((pointer ? pointer.x / width - 0.5 : 0) * 34 - cameraX) * ease;
-      cameraY += ((pointer ? pointer.y / height - 0.5 : 0) * 24 - cameraY) * ease;
-      const reach = Math.min(180, width * 0.30);
-      const attraction = pointer ? Math.exp(-Math.max(0, now - pointer.t - 90) / 300) : 0;
-      const damping = selecting ? 10 : 7, decay = Math.exp(-damping * dt);
-      const period = Math.max(630, width * 1.32), anglePerPixel = Math.PI * 2 / period;
-      // The fixed field already covers the paper. An opaque backing store can
-      // be composited directly underneath the page.
+      const reach = Math.min(165, width * 0.28);
+      const attraction = pointer ? pointer.influence * Math.exp(-Math.max(0, now - pointer.t - 85) / 270) : 0;
+      const damping = selecting ? 12 : 6, decay = Math.exp(-damping * dt);
+      const span = width + 2 * margin;
+      // Normalized travel preserves positions across resize and detail changes.
+      travel += dt / span;
+      const target = Math.max(18 * layers.length, fullCount * detail[level].density);
+      activeCount = !activeCount || reduced ? target : activeCount + (target - activeCount) * ease;
+      const visibleCount = Math.ceil(activeCount);
+      const fadeRanks = 1 / (activeCount * 0.14);
       brush.clear(paper, width, height);
       for (const layer of layers) {
-        const shiftX = cameraX * layer.depth, shiftY = cameraY * layer.depth;
-        const phaseSpeed = 0.008 + 0.004 * layer.depth;
-        const phase = (time * phaseSpeed) % 1;
-        const waveSpeed = period * phaseSpeed;
-        brush.layer(layer);
-        for (let color = 0; color < colors.length; color++) {
-          brush.begin(colors[color]);
-          let hasPath = false;
-          const group = layer.groups[color];
-          const count = Math.ceil(group.length * detail[level].density);
-          for (let i = 0; i < count; i++) {
-            const p = group[i];
-            const within = textRight > textLeft ? Math.max(0, Math.min(1, (p.x + shiftX - textLeft) / 40, (textRight - p.x - shiftX) / 40)) : 0;
-            const speed = p.speed * (1 - 0.62 * within);
-            p.x += speed * dt;
-            if (p.x > width + margin) p.x -= width + 2 * margin;
-            if (p.x < -margin) p.x += width + 2 * margin;
-            const length = p.length * (1 - within * (p.quiet ? 1 : 0.50));
-            if (length < 0.1 && !p.awake) continue;
-            const sample = (p.x / period + p.phase + phase * p.direction + 2) * samples;
-            const index = Math.floor(sample), cell = index & (samples - 1);
-            // The sampled ribbon is linear inside each cell. Its position still
-            // advances every display frame, even when its tangent can be reused.
-            if (cell !== p.cell) {
-              const a = profile[cell], b = profile[cell + 1];
-              p.cellY = (p.base + a.center + a.spread * p.strand) * height;
-              p.cellRise = (b.center - a.center + (b.spread - a.spread) * p.strand) * height;
-              p.slope = (a.centerSlope + a.spreadSlope * p.strand) * height * anglePerPixel;
-              p.cell = cell;
-              p.lastSpeed = NaN;
+        const strength = 0.16 + layer.depth * 0.94;
+        // Two waves travel through each other. Their changing relative phases
+        // split and merge crests without moving the canvas with the document.
+        const samplesPerPixel = samples * layer.cycles / Math.max(450, width);
+        const amplitude = Math.min(height, width * 1.24) * layer.bend;
+        const clock = (time + layer.timeOffset) * layer.tempo;
+        const phase = turn * layer.phase;
+        const heightA = 0.128 + 0.024 * Math.sin(clock * 0.147 + phase);
+        const phaseA = (phase + clock * 0.055 + 0.37 * Math.sin(clock * 0.128)) * samples / turn;
+        const phaseB = (2 * phase - 0.5 - clock * 0.174) * samples / turn;
+        const slopeScale = amplitude * samplesPerPixel * turn / samples;
+        brush.layer(layer, width);
+        for (let i = 0; i < layer.particles.length; i++) {
+          const p = layer.particles[i];
+          if (p.rank >= visibleCount) break;
+          const position = p.start + p.speed * travel;
+          const x = (position - Math.floor(position)) * span - margin;
+          const within = cover[Math.max(0, Math.min(width, Math.floor(x)))];
+          const a = samplesPerPixel * x + phaseA, b = 2 * samplesPerPixel * x + phaseB;
+          const sinA = wave(a), sinB = wave(b), cosB = wave(b + samples / 4);
+          const spread = 0.051 + 0.038 * cosB;
+          const y = p.base * height + amplitude * (heightA * sinA + 0.052 * sinB + spread * p.strand);
+          const gain = strength * (1 - 0.72 * within);
+          if (first) sweep(p, x, y, first, gain);
+          if (second) sweep(p, x, y, second, gain);
+          let targetX = 0, targetY = 0;
+          if (attraction > 0.002 && Math.abs(pointer.x - x) < reach && Math.abs(pointer.y - y) < reach) {
+            const dx = pointer.x - x, dy = pointer.y - y;
+            const falloff = 1 - (dx * dx + dy * dy) / (reach * reach);
+            if (falloff > 0) {
+              const pull = attraction * gain * falloff * falloff;
+              targetX = (dx - 0.35 * dy) * pull;
+              targetY = (dy + 0.35 * dx) * pull;
+              p.awake = true;
             }
-            const x = p.x + shiftX, y = p.cellY + (sample - index) * p.cellRise + shiftY;
-            const gain = (0.4 + layer.depth * 0.65) * (1 - 0.84 * within);
-            if (first) sweep(p, x, y, first, gain);
-            if (second) sweep(p, x, y, second, gain);
-            let targetX = 0, targetY = 0;
-            if (attraction > 0.002 && Math.abs(pointer.x - x) < reach && Math.abs(pointer.y - y) < reach) {
-              const dx = pointer.x - x, dy = pointer.y - y;
-              const falloff = 1 - (dx * dx + dy * dy) / (reach * reach);
-              if (falloff > 0) {
-                const pull = attraction * gain * falloff * falloff;
-                targetX = dx * pull;
-                targetY = dy * pull;
-                p.awake = true;
-              }
-            }
-            if (p.awake) {
-              const ex = p.offsetX - targetX, ey = p.offsetY - targetY;
-              const ax = p.vx + damping * ex, ay = p.vy + damping * ey;
-              p.offsetX = targetX + (ex + dt * ax) * decay;
-              p.offsetY = targetY + (ey + dt * ay) * decay;
-              p.vx = (p.vx - damping * dt * ax) * decay;
-              p.vy = (p.vy - damping * dt * ay) * decay;
-              if (!targetX && !targetY && Math.abs(p.offsetX) + Math.abs(p.offsetY) + Math.abs(p.vx) + Math.abs(p.vy) < 0.05) {
-                p.offsetX = p.offsetY = p.vx = p.vy = 0;
-                p.awake = false;
-              }
-            }
-            if (length < 0.1) continue;
-            const px = x + p.offsetX, py = y + p.offsetY;
-            const extent = length + layer.weight;
-            if (px < -extent || px > width + extent || py < -extent || py > height + extent) continue;
-            if (p.awake || speed !== p.lastSpeed) {
-              const vx = speed + p.vx;
-              const vy = p.slope * (speed + waveSpeed * p.direction) + p.vy;
-              const scale = 1 / Math.max(1, Math.sqrt(vx * vx + vy * vy));
-              p.tangentX = vx * scale;
-              p.tangentY = vy * scale;
-              p.lastSpeed = p.awake ? NaN : speed;
-            }
-            const tipX = p.tangentX * length, tipY = p.tangentY * length;
-            brush.mark(px, py, tipX, tipY);
-            hasPath = true;
           }
-          if (hasPath) brush.stroke?.();
+          if (p.awake) {
+            const ex = p.offsetX - targetX, ey = p.offsetY - targetY;
+            const ax = p.vx + damping * ex, ay = p.vy + damping * ey;
+            p.offsetX = targetX + (ex + dt * ax) * decay;
+            p.offsetY = targetY + (ey + dt * ay) * decay;
+            p.vx = (p.vx - damping * dt * ax) * decay;
+            p.vy = (p.vy - damping * dt * ay) * decay;
+            if (!targetX && !targetY && Math.abs(p.offsetX) + Math.abs(p.offsetY) + Math.abs(p.vx) + Math.abs(p.vy) < 0.05) {
+              p.offsetX = p.offsetY = p.vx = p.vy = 0;
+              p.awake = false;
+            }
+          }
+          const px = x + p.offsetX, py = y + p.offsetY;
+          if (px < -10 || px > width + 10 || py < -10 || py > height + 10) continue;
+          const vx = p.speed + p.vx;
+          // Follow the current tangent even as the crest moves sideways.
+          const slope = slopeScale * (heightA * wave(a + samples / 4) + 2 * (0.052 * cosB - 0.038 * sinB * p.strand));
+          const vy = p.vy + p.speed * slope;
+          const shade = p.awake ? cover[Math.max(0, Math.min(width, Math.floor(px)))] : within;
+          const opacity = p.opacity * Math.min(1, (activeCount - p.rank) * fadeRanks);
+          const length = p.length * (1 - shade * 0.26);
+          // Shorten a mark as it turns through zero speed under the pointer.
+          const scale = length / Math.sqrt(vx * vx + vy * vy + 0.08 * p.speed * p.speed);
+          brush.mark(px, py, vx * scale, vy * scale, opacity * (1 - shade * dim), p.tint);
         }
+        brush.stroke?.();
       }
       brush.finish?.();
     }
@@ -381,15 +461,12 @@
     }
 
     function resize(viewport) {
-      const changed = viewport.width !== width || viewport.height !== height;
       width = viewport.width;
       height = viewport.height;
       dpr = viewport.dpr;
       paper = viewport.paper;
       if (!width || !height) return;
-      if (changed) {
-        populate(Math.min(maxParticles, Math.max(80, Math.round(width * height / 3600))));
-      }
+      fullCount = Math.min(maxParticles, Math.max(363, Math.round(width * Math.max(800, height) / 1000)));
       return setResolution();
     }
 
@@ -445,7 +522,8 @@
 
     function update(state) {
       const resized = state.viewport && resize(state.viewport);
-      if (state.text) [textLeft, textRight] = state.text;
+      if (state.text) ({ columns, dim } = state.text);
+      if (width && (state.text || state.viewport)) shadeColumns();
       if (state.selecting !== undefined) selecting = state.selecting;
       if (state.reset) resetPointer();
       if (state.first) track(state.first);
@@ -457,13 +535,10 @@
         cancelAnimationFrame(frame);
         frame = 0;
         if (!visible || !width || !height) return;
-        cameraX = cameraY = 0;
         for (const layer of layers) {
-          for (const group of layer.groups) {
-            for (const p of group) {
-              p.offsetX = p.offsetY = p.vx = p.vy = 0;
-              p.awake = false;
-            }
+          for (const p of layer.particles) {
+            p.offsetX = p.offsetY = p.vx = p.vy = 0;
+            p.awake = false;
           }
         }
         draw(0, performance.now() + timeOffset);
@@ -486,6 +561,8 @@
   function attach(initialCanvas, scriptURL) {
     let canvas = initialCanvas;
     const prose = document.querySelector("[data-post-content]");
+    const home = document.body.classList.contains("is-home");
+    const readingAreas = [prose || document.querySelector("main"), home && document.querySelector(".profile")].filter(Boolean);
     const staticMode = matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active), print");
     let worker, timeout, transferred = false, send, flushFrame = 0;
     let measureViewport = true, measureText = true, selecting = false, pointerActive = false, pending = {};
@@ -503,9 +580,12 @@
         };
         measureViewport = false;
       }
-      if (measureText && prose) {
-        const rect = prose.getBoundingClientRect();
-        state.text = [rect.left, rect.right];
+      if (measureText) {
+        const columns = readingAreas.map(area => {
+          const { left, right } = area.getBoundingClientRect();
+          return [left, right];
+        });
+        state.text = { columns, dim: home ? 0.63 : 0.76 };
         measureText = false;
       }
       send(state);
@@ -600,7 +680,7 @@
     }
 
     window.addEventListener("pointermove", event => {
-      if (event.pointerType === "touch" || event.buttons || selecting || staticMode.matches) {
+      if (event.pointerType === "touch" || event.buttons || selecting || staticMode.matches || document.hidden) {
         resetPointer();
         return;
       }
@@ -610,7 +690,9 @@
       else pending.last = point;
       schedule();
     }, { passive: true });
+    document.documentElement.addEventListener("pointerenter", resetPointer);
     document.documentElement.addEventListener("pointerleave", resetPointer);
+    window.addEventListener("pointercancel", resetPointer);
     window.addEventListener("blur", resetPointer);
     window.addEventListener("resize", () => {
       measureViewport = measureText = true;
@@ -619,13 +701,14 @@
     document.addEventListener("visibilitychange", sync);
     staticMode.addEventListener("change", sync);
 
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(() => {
+        measureText = true;
+        schedule();
+      });
+      for (const area of readingAreas) observer.observe(area);
+    }
     if (prose) {
-      if (typeof ResizeObserver === "function") {
-        new ResizeObserver(() => {
-          measureText = true;
-          schedule();
-        }).observe(prose);
-      }
       document.addEventListener("selectionchange", () => {
         const selection = document.getSelection();
         const next = !!selection?.rangeCount && !selection.isCollapsed && selection.containsNode(prose, true);
