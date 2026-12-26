@@ -29,6 +29,39 @@ function Get-LunarStamp([datetime]$Date) {
     return $ganzhi + $prefix + $months[$month - 1] + $dayText
 }
 
+function Get-WritingTime([datetime]$Now) {
+    # Include both whole hours so rounding can cross a period or midnight.
+    $hour = $Now.Date.AddHours($Now.Hour)
+    $nearest = 0
+    foreach ($minute in 10,15,20,30,40,45,50,60) {
+        if ($Now -lt $hour.AddMinutes(($nearest + $minute) / 2)) { break }
+        $nearest = $minute
+    }
+    $time = $hour.AddMinutes($nearest)
+    $period = if ($time.Hour -lt 6) { '凌晨' }
+        elseif ($time.TimeOfDay -lt [timespan]'11:45:00') { '上午' }
+        elseif ($time.Hour -lt 13) { '中午' }
+        elseif ($time.Hour -lt 18) { '下午' }
+        else { '晚上' }
+    $h = $time.Hour % 12
+    $hourText = if ($h -eq 0) { '十二' } elseif ($h -eq 2) { '两' } else { Get-ChineseNumber $h }
+    $text = $period + $hourText + '点'
+    if ($time.Minute) { $text += (Get-ChineseNumber $time.Minute) + '分' }
+    return $text
+}
+
+function Add-DiarySection([string]$Diary, [string]$Opening) {
+    $header = [regex]::Match($Diary, '(?ms)\A---[ \t]*\r?\n.*?^---[ \t]*(?=\r?$)')
+    if (-not $header.Success) { throw '没有找到完整的日记头部，已保留原文件。' }
+    $nl = if ($Diary.StartsWith("---`r`n")) { "`r`n" } else { "`n" }
+    # Keep the lunar date, seasonal notes and any postscript together.
+    $footer = [regex]::Match($Diary, '(?m)^[ \t]*<p align="right">[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]闰?[正一二三四五六七八九十冬腊]+月')
+    $end = if ($footer.Success) { $footer.Index } else { $Diary.Length }
+    $before = $Diary.Substring(0, $end).TrimEnd([char[]]"`r`n")
+    if ($before.Substring($header.Length).Trim()) { $before += "$nl$nl---" }
+    return $before + ($nl * 2) + $Opening + ($nl * 4) + $Diary.Substring($end)
+}
+
 function Test-DiaryTag($File) {
     $lines = [IO.File]::ReadAllLines($File.FullName)
     if ($lines.Count -lt 2 -or $lines[0] -ne '---') { return $false }
@@ -73,38 +106,56 @@ try {
     $iso = $date.ToString('yyyy-MM-dd', $culture)
     $title = (Get-ChineseNumber $date.Month) + '月' + (Get-ChineseNumber $date.Day) + '日记'
     $target = Join-Path $posts "$iso-$title.md"
-    if (Test-Path -LiteralPath $target -PathType Leaf) { Open-Diary $target; return }
     $existing = @(Get-ChildItem -LiteralPath $posts -File -Filter "$iso-*.md" | Where-Object { Test-DiaryTag $_ } | Sort-Object Name)
     if ($existing.Count -gt 0) {
         $index = 0
         if ($existing.Count -gt 1) {
             for ($i = 0; $i -lt $existing.Count; $i++) { Write-Host "$($i + 1). $($existing[$i].BaseName)" }
-            do { $choice = Read-Host '当天有多篇日记，输入要打开的序号' }
+            do { $choice = Read-Host '当天有多篇日记，输入要续写或打开的序号' }
             until ([int]::TryParse($choice, [ref]$index) -and $index -ge 1 -and $index -le $existing.Count)
             $index--
         }
-        Open-Diary $existing[$index].FullName
-        return
+        $target = $existing[$index].FullName
+        Write-Host "续写 $($existing[$index].BaseName)（请先保存编辑器里的修改）"
+    } elseif (Test-Path -LiteralPath $target) {
+        throw '同名文件没有日记标签，已保留原文件。'
     }
 
-    $stamp = Get-LunarStamp $date
-    $body = @"
----
-title: $title
-tags:
-- 日记
----
+    $prompt = '写作地点（回车或 1 实验室，2 寝室，也可直接输入地点'
+    if ($existing.Count) { $prompt += '，0 仅打开不续写' }
+    $place = (Read-Host ($prompt + '）')).Trim()
+    if ($existing.Count -and $place -eq '0') { Open-Diary $target; return }
+    if (-not $place -or $place -eq '1') { $place = '实验室' }
+    elseif ($place -eq '2') { $place = '寝室' }
+    $now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, 'China Standard Time')
+    $opening = "现在是$(Get-WritingTime $now)，记于$place。"
+    Write-Host $opening
 
+    $encoding = [Text.UTF8Encoding]::new($false, $true)
+    if ($existing.Count) {
+        $original = [IO.File]::ReadAllText($target, $encoding)
+    } else {
+        $stamp = Get-LunarStamp $date
+        $original = @(
+            '---', "title: $title", 'tags:', '- 日记', '---', ''
+            ('<p align="right">{0}</p>' -f $stamp), ''
+        ) -join [Environment]::NewLine
+    }
+    $body = Add-DiarySection $original $opening
 
-
-<p align="right">$stamp</p>
-"@
-    # Publish the complete draft atomically if two windows open the same day.
+    # Write a complete draft before replacing an existing file.
     $temporary = Join-Path $posts ('.' + [guid]::NewGuid().ToString() + '.tmp')
     try {
-        [IO.File]::WriteAllText($temporary, $body + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-        try { [IO.File]::Move($temporary, $target) }
-        catch [IO.IOException] { if (-not [IO.File]::Exists($target)) { throw } }
+        [IO.File]::WriteAllText($temporary, $body, $encoding)
+        if ($existing.Count) {
+            if ([IO.File]::ReadAllText($target, $encoding) -cne $original) {
+                throw '日记刚刚被修改，请重新运行脚本。'
+            }
+            # PowerShell 5.1 converts $null to an invalid empty backup path.
+            [IO.File]::Replace($temporary, $target, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $target)
+        }
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }
