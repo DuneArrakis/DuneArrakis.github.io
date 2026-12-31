@@ -97,6 +97,14 @@
 
   const article = document.querySelector("[data-post-content]");
   const toc = document.querySelector("[data-toc]");
+  const wordCount = document.querySelector(".post-word-count");
+  if (article && wordCount) {
+    // Separate Han characters from adjacent words, including in mixed-language text.
+    const text = article.innerText.replace(/\p{Script=Han}/gu, " $& ");
+    const words = text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’][\p{L}\p{M}\p{N}]+)*/gu);
+    wordCount.textContent = `共 ${(words?.length || 0).toLocaleString("zh-CN")} 字`;
+    wordCount.hidden = false;
+  }
   // GitHub Pages may enforce Kramdown's MathJax output. Keep those formulas
   // readable before KaTeX loads, and feed them through the same renderer.
   if (article) {

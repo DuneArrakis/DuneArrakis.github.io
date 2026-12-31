@@ -16,6 +16,7 @@ layout: default
   </header>
   <details class="post-toc" data-toc hidden><summary>文章目录</summary><nav aria-label="文章目录"></nav></details>
   <div class="prose" data-post-content>{{ content }}</div>
+  <small class="post-word-count" hidden></small>
   {% if page.tags contains '日记' %}
   <aside class="diary-history" data-diary-date="{{ page.date | date: '%Y-%m-%d' }}" aria-labelledby="diary-history-title" hidden>
     <h2 id="diary-history-title">旧历上的今天</h2>
